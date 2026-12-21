@@ -2,18 +2,20 @@ package stellar
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stellar/go-stellar-sdk/xdr"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math/big"
-	"net/http"
-	"net/http/httptest"
-	"testing"
 	"time"
-
 	"github.com/stellar/go-stellar-sdk/keypair"
 )
+
 
 // TestBuildCommitment_MatchesIndependentDerivation checks BuildCommitment's
 // output against a value derived from scratch in Python directly against
@@ -579,4 +581,82 @@ func ExampleChannel_Settle() {
 		return
 	}
 	fmt.Println("settle submitted:", hash)
+}
+func TestChannel_ReadAddress_Branches(t *testing.T) {
+	validScValAddress, err := xdr.ScVal{}.NewAddress(xdr.MustAddress("GAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7JZX"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	validXDR, err := validScValAddress.MarshalBinaryBase64()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	invalidTypeVal, err := ScvU32(42).MarshalBinaryBase64()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Construct an ScVal with ScvTypeAddress but an unsupported/invalid inner address type (e.g. invalid discriminant)
+	badAddrScVal := xdr.ScVal{
+		Type: xdr.ScValTypeScvAddress,
+		Address: &xdr.ScAddress{
+			Type: xdr.ScAddressType(99),
+		},
+	}
+	badAddrXDR, err := badAddrScVal.MarshalBinaryBase64()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		resultXDR string
+		want      string
+		wantError bool
+	}{
+		{
+			name:      "success",
+			resultXDR: validXDR,
+			want:      "GAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7JZX",
+			wantError: false,
+		},
+		{
+			name:      "invalid base64",
+			resultXDR: "not-valid-base64!!!",
+			wantError: true,
+		},
+		{
+			name:      "invalid scval type",
+			resultXDR: invalidTypeVal,
+			wantError: true,
+		},
+		{
+			name:      "invalid inner address type",
+			resultXDR: badAddrXDR,
+			wantError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := simulateResultServer(t, tt.resultXDR)
+			client := NewClient(srv.URL, nil)
+			ch := NewChannel(client, "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW", "Test SDF Network ; September 2015")
+
+			got, err := ch.Token(context.Background())
+			if tt.wantError {
+				if err == nil {
+					t.Errorf("readAddress() expected error, got nil")
+				}
+			} else {
+				if err != nil {
+					t.Errorf("readAddress() unexpected error: %v", err)
+				}
+				if got != tt.want {
+					t.Errorf("readAddress() = %q, want %q", got, tt.want)
+				}
+			}
+		})
+	}
 }
