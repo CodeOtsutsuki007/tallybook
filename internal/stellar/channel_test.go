@@ -859,3 +859,47 @@ func ExampleChannel_TopUp() {
 	}
 	fmt.Println("top_up submitted:", hash)
 }
+
+// ExampleChannel_Withdrawn reads the total the recipient has withdrawn so
+// far. It is cumulative, the same unit commitments are, so a commitment
+// for an amount at or below it has already been paid out in full: that is
+// how settle.Submitter.ReconcileSubmitting decides, after a restart,
+// whether a settle that was in flight when the process stopped actually
+// landed. It is a read, so it simulates the contract's withdrawn getter
+// rather than submitting a transaction, and needs no signer. No
+// one-way-channel instance's responses were ever recorded (see
+// channel.go's doc comment), so it is served by the same constructed
+// simulateTransaction stub TestChannel_Getters reads through, and no real
+// network connection is opened. No // Output: is asserted, deliberately:
+// go test then only compiles this example, which is enough to break the
+// build if the signature changes, while TestChannel_Getters asserts the
+// decoded amount.
+func ExampleChannel_Withdrawn() {
+	const (
+		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"
+		networkPassphrase = "Test SDF Network ; September 2015"
+	)
+	result, err := ScvI128(big.NewInt(300))
+	if err != nil {
+		fmt.Println("stub result:", err)
+		return
+	}
+	resultXDR, err := MarshalScValBase64(result)
+	if err != nil {
+		fmt.Println("stub result:", err)
+		return
+	}
+	srv := httptest.NewServer(simulateResultHandler(resultXDR))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	channel := NewChannel(NewClient(srv.URL, nil), contractID, networkPassphrase)
+	withdrawn, err := channel.Withdrawn(ctx)
+	if err != nil {
+		fmt.Println("withdrawn:", err)
+		return
+	}
+	fmt.Println("total withdrawn:", withdrawn)
+}
