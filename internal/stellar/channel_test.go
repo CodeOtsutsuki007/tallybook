@@ -410,7 +410,17 @@ func ExampleChannel() {
 // write path.
 func simulateResultServer(t *testing.T, resultXDR string) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(simulateResultHandler(resultXDR))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// simulateResultHandler is simulateResultServer's handler. It takes no
+// *testing.T — unlike simulateResultServer — so a doc Example, which cannot
+// receive one, can serve a Channel getter the same constructed response
+// TestChannel_Getters reads through, from its own httptest.Server.
+func simulateResultHandler(resultXDR string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Method string `json:"method"`
 		}
@@ -424,9 +434,7 @@ func simulateResultServer(t *testing.T, resultXDR string) *httptest.Server {
 		default:
 			http.Error(w, "unexpected method "+req.Method, http.StatusInternalServerError)
 		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+	})
 }
 
 // ExampleChannel_Balance demonstrates how to query the current token balance
