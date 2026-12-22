@@ -1329,3 +1329,161 @@ func ExampleClient_SendTransaction() {
 	fmt.Println("status:", result.Status)
 	fmt.Println("poll this hash:", result.Hash)
 }
+
+// ExampleClient_GetLatestLedger asks the node for the newest ledger it has
+// closed. The call takes no parameters; the returned Sequence is the usual
+// starting point for a ledger range passed to GetEvents, and for computing
+// how many ledgers remain before an entry's LiveUntilLedgerSeq. It replays the
+// recorded testdata/stellar/get_latest_ledger.json, so no real network
+// connection is opened. No // Output: is asserted, deliberately: go test then
+// only compiles this example, which is enough to break the build if the
+// signature changes, while TestClient_GetLatestLedger asserts the decoded
+// fields.
+func ExampleClient_GetLatestLedger() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	handler, err := sequencedFixtureHandler(map[string][]string{
+		"getLatestLedger": {"get_latest_ledger"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	client := NewClient(srv.URL, nil)
+	ledger, err := client.GetLatestLedger(ctx)
+	if err != nil {
+		// Transport failure, timeout, or a JSON-RPC error from the node.
+		log.Fatal(err)
+	}
+	fmt.Println("sequence:", ledger.Sequence)
+	fmt.Println("protocol:", ledger.ProtocolVersion)
+	fmt.Println("closed at (unix):", ledger.CloseTime)
+}
+
+// ExampleClient_GetEvents reads contract events from a ledger range,
+// filtered to one contract. GetEventsParams takes either a StartLedger range
+// or a Pagination cursor, not both: the client does not enforce this, and the
+// node rejects a request that sets both. To page forward, send the returned
+// Cursor back in Pagination with StartLedger left zero. Topic and Value are
+// base64 ScVal and are decoded with the package's Decode* helpers. It replays
+// the recorded testdata/stellar/get_events.json, so no real network
+// connection is opened. No // Output: is asserted, deliberately: go test then
+// only compiles this example, which is enough to break the build if the
+// signature changes, while TestClient_GetEvents asserts the decoded events.
+func ExampleClient_GetEvents() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	handler, err := sequencedFixtureHandler(map[string][]string{
+		"getEvents": {"get_events"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	client := NewClient(srv.URL, nil)
+	result, err := client.GetEvents(ctx, GetEventsParams{
+		StartLedger: 4611000,
+		Filters: []EventFilter{{
+			Type:        "contract",
+			ContractIDs: []string{"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"},
+		}},
+		Pagination: &EventsPagination{Limit: 10},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, ev := range result.Events {
+		fmt.Println(ev.Ledger, ev.ContractID, len(ev.Topic), "topics")
+	}
+	// Resume from here with GetEventsParams{Pagination: &EventsPagination{Cursor: result.Cursor}}.
+	fmt.Println("next cursor:", result.Cursor)
+}
+
+// ExampleClient_GetLedgerEntries fetches the current state of one ledger
+// entry by its base64 LedgerKey XDR. The node accepts at most 200 keys per
+// call; the client does not enforce that limit. A key with no live entry is
+// simply absent from Entries rather than an error, so a caller matches
+// returned entries to requested keys by Key, not by position. It replays the
+// recorded testdata/stellar/get_ledger_entries.json, so no real network
+// connection is opened. No // Output: is asserted, deliberately: go test then
+// only compiles this example, which is enough to break the build if the
+// signature changes, while TestClient_GetLedgerEntries asserts the decoded
+// entries.
+func ExampleClient_GetLedgerEntries() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	handler, err := sequencedFixtureHandler(map[string][]string{
+		"getLedgerEntries": {"get_ledger_entries"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	// key is a base64 LedgerKey: here, a contract-data key for a contract
+	// instance. Build one with xdr.LedgerKey and MarshalBinary.
+	const key = "AAAABgAAAAHXkotywnA8z+r365/0701QSlWouXn8m0UOoshCtNHOYQAAABQAAAAB"
+
+	client := NewClient(srv.URL, nil)
+	result, err := client.GetLedgerEntries(ctx, []string{key})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(result.Entries) == 0 {
+		log.Fatal("entry not found (archived or never created)")
+	}
+	entry := result.Entries[0]
+	fmt.Println("last modified:", entry.LastModifiedLedgerSeq)
+	fmt.Println("live until:", entry.LiveUntilLedgerSeq)
+	fmt.Println("as of ledger:", result.LatestLedger)
+}
+
+// ExampleClient_GetTransaction looks up a submitted transaction by its
+// hex-encoded hash. NOT_FOUND is a status, not an error: it means the node
+// has not seen the transaction land yet (or it fell outside the node's
+// retention window), so a caller that has just called SendTransaction polls
+// until the status becomes SUCCESS or FAILED, which is what InvokeAndSubmit
+// does. It replays the recorded testdata/stellar/get_transaction_success.json,
+// so no real network connection is opened. No // Output: is asserted,
+// deliberately: go test then only compiles this example, which is enough to
+// break the build if the signature changes, while
+// TestClient_GetTransaction_Success and TestClient_GetTransaction_NotFound
+// assert the decoded fields.
+func ExampleClient_GetTransaction() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	handler, err := sequencedFixtureHandler(map[string][]string{
+		"getTransaction": {"get_transaction_success"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	// hash is the value SendTransactionResult.Hash returned on submission.
+	const hash = "a55f146e117abdd29fb6643168e10f03fca79a761091355ea03effff3d44739a"
+
+	client := NewClient(srv.URL, nil)
+	result, err := client.GetTransaction(ctx, hash)
+	if err != nil {
+		log.Fatal(err)
+	}
+	switch result.Status {
+	case GetTransactionStatusSuccess:
+		fmt.Println("landed in ledger", result.Ledger)
+	case GetTransactionStatusFailed:
+		log.Fatal(&ErrTransactionFailed{Hash: hash, ResultXDR: result.ResultXDR})
+	case GetTransactionStatusNotFound:
+		fmt.Println("not landed yet; poll again")
+	}
+}
