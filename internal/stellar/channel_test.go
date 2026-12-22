@@ -717,3 +717,45 @@ func ExampleChannel_Settle() {
 	}
 	fmt.Println("settle submitted:", hash)
 }
+
+// ExampleChannel_To reads the recipient's address: the account whose
+// signature Settle and Close require, so a settler can confirm its own
+// operator key is this channel's recipient before it submits anything. It
+// is a read, so it simulates the contract's to getter rather than
+// submitting a transaction, and needs no signer. No one-way-channel
+// instance's responses were ever recorded (see channel.go's doc comment),
+// so it is served by the same constructed simulateTransaction stub
+// TestChannel_Getters reads through, and no real network connection is
+// opened. No // Output: is asserted, deliberately: go test then only
+// compiles this example, which is enough to break the build if the
+// signature changes, while TestChannel_Getters asserts the decoded address.
+func ExampleChannel_To() {
+	const (
+		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"
+		networkPassphrase = "Test SDF Network ; September 2015"
+		recipient         = "GCWV2YQTXWP72QTU5YX5FM237RCHY6REV6BL6TKBEFCQ5R2QCTX67VUG"
+	)
+	result, err := ScvAddress(recipient)
+	if err != nil {
+		fmt.Println("stub result:", err)
+		return
+	}
+	resultXDR, err := MarshalScValBase64(result)
+	if err != nil {
+		fmt.Println("stub result:", err)
+		return
+	}
+	srv := httptest.NewServer(simulateResultHandler(resultXDR))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	channel := NewChannel(NewClient(srv.URL, nil), contractID, networkPassphrase)
+	to, err := channel.To(ctx)
+	if err != nil {
+		fmt.Println("to:", err)
+		return
+	}
+	fmt.Println("channel recipient:", to)
+}
