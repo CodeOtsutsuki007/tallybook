@@ -803,3 +803,59 @@ func ExampleChannel_Token() {
 	}
 	fmt.Println("channel token:", token)
 }
+
+// ExampleChannel_TopUp deposits more into an open channel, authorized by
+// the funder as the transaction's source account. Unlike the cumulative
+// amount Settle and Close take, TopUp's amount is additional: it is added
+// to what the channel already holds. The returned hash identifies the
+// submitted transaction, and is returned alongside an error too once the
+// node has answered sendTransaction, so the caller can record it either
+// way.
+//
+// No one-way-channel top_up was ever recorded (see channel.go's doc
+// comment), so this replays the one recorded single-party write flow this
+// package has, price_book's publish
+// (testdata/stellar/pricebook_publish_*.json), signed by the disposable
+// testnet key that flow was captured from. TopUp goes through the same
+// InvokeAndSubmit sequence (account lookup, simulate, submit, poll), so no
+// real network connection is opened, but the hash it would print is that
+// recorded publish transaction's, not a top_up's. No // Output: is
+// asserted, deliberately: go test then only compiles this example, which
+// is enough to break the build if the signature changes.
+func ExampleChannel_TopUp() {
+	const (
+		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"
+		networkPassphrase = "Test SDF Network ; September 2015"
+	)
+	handler, err := sequencedFixtureHandler(map[string][]string{
+		"getLedgerEntries":    {"pricebook_publish_01_getledgerentries_account"},
+		"simulateTransaction": {"pricebook_publish_02_simulate"},
+		"sendTransaction":     {"pricebook_publish_03_send"},
+		"getTransaction":      {"pricebook_publish_04_gettransaction_success"},
+	})
+	if err != nil {
+		fmt.Println("fixtures:", err)
+		return
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	// The disposable testnet key the replayed flow was captured from,
+	// acting here as the channel's funder.
+	funder, err := keypair.ParseFull("SBE7WEPVPEWTUGU2BV5UKXMATWS5P47HZQQ3VPCVCHMXK37UMS63DUFU")
+	if err != nil {
+		fmt.Println("funder key:", err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	channel := NewChannel(NewClient(srv.URL, nil), contractID, networkPassphrase)
+	hash, err := channel.TopUp(ctx, funder, big.NewInt(5_000))
+	if err != nil {
+		fmt.Println("top_up:", err, "transaction:", hash)
+		return
+	}
+	fmt.Println("top_up submitted:", hash)
+}
