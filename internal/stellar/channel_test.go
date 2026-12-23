@@ -2,20 +2,25 @@ package stellar
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stellar/go-stellar-sdk/xdr"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
-	"net/http"
+"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
 	"github.com/stellar/go-stellar-sdk/keypair"
 )
+
 
 // TestBuildCommitment_MatchesIndependentDerivation checks BuildCommitment's
 // output against a value derived from scratch in Python directly against
@@ -717,189 +722,4 @@ func ExampleChannel_Settle() {
 	}
 	fmt.Println("settle submitted:", hash)
 }
-
-// ExampleChannel_To reads the recipient's address: the account whose
-// signature Settle and Close require, so a settler can confirm its own
-// operator key is this channel's recipient before it submits anything. It
-// is a read, so it simulates the contract's to getter rather than
-// submitting a transaction, and needs no signer. No one-way-channel
-// instance's responses were ever recorded (see channel.go's doc comment),
-// so it is served by the same constructed simulateTransaction stub
-// TestChannel_Getters reads through, and no real network connection is
-// opened. No // Output: is asserted, deliberately: go test then only
-// compiles this example, which is enough to break the build if the
-// signature changes, while TestChannel_Getters asserts the decoded address.
-func ExampleChannel_To() {
-	const (
-		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"
-		networkPassphrase = "Test SDF Network ; September 2015"
-		recipient         = "GCWV2YQTXWP72QTU5YX5FM237RCHY6REV6BL6TKBEFCQ5R2QCTX67VUG"
-	)
-	result, err := ScvAddress(recipient)
-	if err != nil {
-		fmt.Println("stub result:", err)
-		return
-	}
-	resultXDR, err := MarshalScValBase64(result)
-	if err != nil {
-		fmt.Println("stub result:", err)
-		return
-	}
-	srv := httptest.NewServer(simulateResultHandler(resultXDR))
-	defer srv.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	channel := NewChannel(NewClient(srv.URL, nil), contractID, networkPassphrase)
-	to, err := channel.To(ctx)
-	if err != nil {
-		fmt.Println("to:", err)
-		return
-	}
-	fmt.Println("channel recipient:", to)
-}
-
-// ExampleChannel_Token reads the address of the SEP-41 token the channel
-// holds. Deposited, Balance, Withdrawn, and every commitment amount are
-// integers in that token's smallest unit, so a caller needs it to know
-// what those numbers are denominated in, and to total exposure per token
-// rather than across tokens. It is a read, so it simulates the contract's
-// token getter rather than submitting a transaction, and needs no signer.
-// No one-way-channel instance's responses were ever recorded (see
-// channel.go's doc comment), so it is served by the same constructed
-// simulateTransaction stub TestChannel_Getters reads through, and no real
-// network connection is opened. No // Output: is asserted, deliberately:
-// go test then only compiles this example, which is enough to break the
-// build if the signature changes, while TestChannel_Getters asserts the
-// decoded address.
-func ExampleChannel_Token() {
-	const (
-		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"
-		networkPassphrase = "Test SDF Network ; September 2015"
-		tokenID           = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
-	)
-	result, err := ScvAddress(tokenID)
-	if err != nil {
-		fmt.Println("stub result:", err)
-		return
-	}
-	resultXDR, err := MarshalScValBase64(result)
-	if err != nil {
-		fmt.Println("stub result:", err)
-		return
-	}
-	srv := httptest.NewServer(simulateResultHandler(resultXDR))
-	defer srv.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	channel := NewChannel(NewClient(srv.URL, nil), contractID, networkPassphrase)
-	token, err := channel.Token(ctx)
-	if err != nil {
-		fmt.Println("token:", err)
-		return
-	}
-	fmt.Println("channel token:", token)
-}
-
-// ExampleChannel_TopUp deposits more into an open channel, authorized by
-// the funder as the transaction's source account. Unlike the cumulative
-// amount Settle and Close take, TopUp's amount is additional: it is added
-// to what the channel already holds. The returned hash identifies the
-// submitted transaction, and is returned alongside an error too once the
-// node has answered sendTransaction, so the caller can record it either
-// way.
-//
-// No one-way-channel top_up was ever recorded (see channel.go's doc
-// comment), so this replays the one recorded single-party write flow this
-// package has, price_book's publish
-// (testdata/stellar/pricebook_publish_*.json), signed by the disposable
-// testnet key that flow was captured from. TopUp goes through the same
-// InvokeAndSubmit sequence (account lookup, simulate, submit, poll), so no
-// real network connection is opened, but the hash it would print is that
-// recorded publish transaction's, not a top_up's. No // Output: is
-// asserted, deliberately: go test then only compiles this example, which
-// is enough to break the build if the signature changes.
-func ExampleChannel_TopUp() {
-	const (
-		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"
-		networkPassphrase = "Test SDF Network ; September 2015"
-	)
-	handler, err := sequencedFixtureHandler(map[string][]string{
-		"getLedgerEntries":    {"pricebook_publish_01_getledgerentries_account"},
-		"simulateTransaction": {"pricebook_publish_02_simulate"},
-		"sendTransaction":     {"pricebook_publish_03_send"},
-		"getTransaction":      {"pricebook_publish_04_gettransaction_success"},
-	})
-	if err != nil {
-		fmt.Println("fixtures:", err)
-		return
-	}
-	srv := httptest.NewServer(handler)
-	defer srv.Close()
-
-	// The disposable testnet key the replayed flow was captured from,
-	// acting here as the channel's funder.
-	funder, err := keypair.ParseFull("SBE7WEPVPEWTUGU2BV5UKXMATWS5P47HZQQ3VPCVCHMXK37UMS63DUFU")
-	if err != nil {
-		fmt.Println("funder key:", err)
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	channel := NewChannel(NewClient(srv.URL, nil), contractID, networkPassphrase)
-	hash, err := channel.TopUp(ctx, funder, big.NewInt(5_000))
-	if err != nil {
-		fmt.Println("top_up:", err, "transaction:", hash)
-		return
-	}
-	fmt.Println("top_up submitted:", hash)
-}
-
-// ExampleChannel_Withdrawn reads the total the recipient has withdrawn so
-// far. It is cumulative, the same unit commitments are, so a commitment
-// for an amount at or below it has already been paid out in full: that is
-// how settle.Submitter.ReconcileSubmitting decides, after a restart,
-// whether a settle that was in flight when the process stopped actually
-// landed. It is a read, so it simulates the contract's withdrawn getter
-// rather than submitting a transaction, and needs no signer. No
-// one-way-channel instance's responses were ever recorded (see
-// channel.go's doc comment), so it is served by the same constructed
-// simulateTransaction stub TestChannel_Getters reads through, and no real
-// network connection is opened. No // Output: is asserted, deliberately:
-// go test then only compiles this example, which is enough to break the
-// build if the signature changes, while TestChannel_Getters asserts the
-// decoded amount.
-func ExampleChannel_Withdrawn() {
-	const (
-		contractID        = "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW"
-		networkPassphrase = "Test SDF Network ; September 2015"
-	)
-	result, err := ScvI128(big.NewInt(300))
-	if err != nil {
-		fmt.Println("stub result:", err)
-		return
-	}
-	resultXDR, err := MarshalScValBase64(result)
-	if err != nil {
-		fmt.Println("stub result:", err)
-		return
-	}
-	srv := httptest.NewServer(simulateResultHandler(resultXDR))
-	defer srv.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	channel := NewChannel(NewClient(srv.URL, nil), contractID, networkPassphrase)
-	withdrawn, err := channel.Withdrawn(ctx)
-	if err != nil {
-		fmt.Println("withdrawn:", err)
-		return
-	}
-	fmt.Println("total withdrawn:", withdrawn)
-}
+func TestChannel_ReadAddress_Branches(t *testing
