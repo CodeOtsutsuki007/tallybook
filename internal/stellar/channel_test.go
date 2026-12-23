@@ -2,11 +2,6 @@ package stellar
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-
-	"github.com/stellar/go-stellar-sdk/xdr"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,7 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
 	"github.com/stellar/go-stellar-sdk/keypair"
+	"github.com/stellar/go-stellar-sdk/xdr"
 )
 
 
